@@ -1,0 +1,53 @@
+#!/usr/bin/expect
+
+#Usage sshcheck <host> <ssh user> <ssh password>
+set timeout 30
+set timeoutdflt 30
+set send_human {.2 .1 .4 .2 1}
+set cmds {uname -a,which apt,which yum,which dnf,dnf list installed -y, yum list installed -y,systemctl --no-pager --type=service}
+set sudocmda {sudo apt list | grep installed}
+set sudocmdb {sudo grep rocommunity /etc/snmp/snmpd.conf}
+set prompt {.*siad@.*}
+set sep {,}
+set commands [split $cmds $sep]
+set num_commands [llength $commands]
+spawn ssh -o ConnectTimeout=5 siad@$argv
+expect_after eof { exit 0 }
+# This helps cleanup each expect clause.
+## interact with SSH
+expect {
+        -re ".*yes.*" {
+                        send "yes\r"
+                        exp_continue
+                      }
+        "\[Pp]assword:"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+        "Permission denied" {
+	                    send_user "\nError: Check your password for $argv\n"
+                            exit 1
+                            }
+             
+        -re "$prompt"     {send "\r"
+                       sleep 1
+                      }
+}
+for {set i 0} {$i < $num_commands} { incr i} {
+   expect -re $prompt {
+                send "[subst -nocommands [lindex $commands $i]]\r"
+                sleep 1
+                  }
+}
+expect -re $prompt {send "$sudocmda\r"}
+expect {
+          $sudocmda {exp_continue}
+          "rocommunity" {}
+          "No such file or directory" {}
+          "password"   {
+                        send "\$\$Siad.ced%%\r"
+                        exp_continue
+                      }
+          }
+expect -re $prompt {send "$sudocmdb\r"}
+expect -re "$prompt" {send "exit\r"}

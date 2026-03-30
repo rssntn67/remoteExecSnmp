@@ -1,0 +1,190 @@
+#!/usr/bin/expect
+
+#Usage sshcheck <host> <ssh user> <ssh password>
+set usage "Usage: $argv0 \[-d\]  \[-m|M\] \[-help\] \[-c command\] \[-p user-password\] \[-t timeout\] \
+\[-u username\]  ip \[ip address of host\]\n"
+
+set timeout 30
+set send_human {.2 .1 .4 .2 1}
+set command {df -h,uname -ro}
+
+set password_file $env(HOME)/.cloginrc
+set int_file {}
+set int_lineno {}
+set do_cloginrcdbg 0
+set default_username {siad}
+set default_password {$$Siad.ced%%}
+#parse command line
+for {set i 0} {$i < $argc} {incr i} {
+    set arg [lindex $argv $i]
+
+    switch  -glob -- $arg {
+	# Expect debug mode
+	-d* {
+	    exp_internal 1
+	# Help
+	} -help {
+	    send_user "help $usage"
+	    exit 0
+	# Command to run.
+	} -c* {
+	    if {! [regexp .\[cC\](.+) $arg ignore command]} {
+		incr i
+		set command [lindex $argv $i]
+	    }
+	# Password
+	} -p* {
+	    if {! [regexp .\[pP\](.+) $arg ignore password]} {
+		incr i
+		set password [lindex $argv $i]
+	    }
+	# Timeout
+        # cloginrc debugging knobs
+	} -m* {
+	    set do_cloginrcdbg 1
+	} -M* {
+	    set do_cloginrcdbg 2
+	} -t* {
+	    if {! [regexp .\[tT\](.+) $arg ignore timeout]} {
+		incr i
+	        set timeout [lindex $argv $i]
+	    }
+	# Username
+	} -u* {
+	    if {! [regexp .\[uU\](.+) $arg ignore username]} {
+		incr i
+		set username [lindex $argv $i]
+	    }
+	} -* {
+	    send_user "\nError: Unknown argument! $arg\n"
+	    send_user $usage
+	    exit 1
+	} default {
+	    break
+	}
+    }
+}
+
+if {$i == $argc} {
+    send_user "\nError: no hostname/ip address $usage"
+    exit 1
+}
+
+proc add {var args} {
+    global int_file int_lineno int_$var
+    set file [lindex $int_file 0]
+    set lineno [lindex $int_lineno 0]
+    lappend int_$var "$var:$file:$lineno: $args"
+}
+
+proc source_password_file {file} {
+    global env int_file int_lineno
+    if {! [file exists $file]} {
+        send_user "\nError: password file ($file) does not exist\n"
+        exit 1
+    }
+    file stat $file fileinfo
+    if {[expr ($fileinfo(mode) & 007)] != 0000} {
+        send_user "\nError: $file must not be world readable/writable\n"
+        exit 1
+    }
+    if [catch {set fd [open $file "r"]} reason] {
+        send_user "\nError: $reason\n"
+        exit 1
+    }
+    set int_file [linsert $int_file 0 $file]
+    set int_lineno [linsert $int_lineno 0 0]
+    while {[gets $fd line] >= 0} {
+        set tmp [lindex $int_lineno 0]; incr tmp
+        lset int_lineno 0 $tmp
+        eval $line
+    }
+    set int_file [lrange $int_file 1 end]
+    set int_lineno [lrange $int_lineno 1 end]
+    close $fd
+}
+
+proc find {var router} {
+    global do_cloginrcdbg
+    upvar int_$var list
+    if {[info exists list]} {
+        foreach line $list {
+            if {[string match -nocase [lindex $line 1] $router]} {
+                if {$do_cloginrcdbg > 0} {
+                    send_error -- [join [list [lindex $line 0] [lrange $line 1 end] "\r\n"]]
+                }
+                if {$do_cloginrcdbg == 2} {
+                    # save return value
+                    if {! [info exists result]} {
+                        set result [lrange $line 2 end]
+                    }
+                } else {
+                    return [lrange $line 2 end]
+                }
+            }
+        }
+    }
+
+    if {$do_cloginrcdbg == 2} {
+        if {[info exists result]} {
+            return $result
+        }
+    }
+    return {}
+}
+
+# main loop
+set hostname "$arg"
+source_password_file $password_file
+
+if {![info exists username]} {
+      set username [find username $hostname]
+}
+if { "$username" == "" } { set username $default_username }
+if {![info exists password]} {
+      set password [join [find password $hostname] ""] 
+}
+if { "$password" == "" } { set password $default_password }
+set sep {,}
+set commands [split $command $sep]
+set num_commands [llength $commands]
+set prompt ".*$username@.*"
+spawn ssh -o ConnectTimeout=5 $username@$hostname
+expect_after eof { exit 0 }
+expect {
+        "\[Pp]assword"   {
+                        send "$password\r"
+                        exp_continue
+                      }
+        -re ".*\[Yy]es.*" {
+                        send "yes\r"
+                        sleep 1
+                        exp_continue
+                      }
+        "Permission denied" {
+                            send_user "\nError: Check your password for $argv\n"
+                            exit 1
+                            }
+
+        -re "$prompt"     {send "\r"
+                            sleep 1
+                          }
+}
+for {set i 0} {$i < $num_commands} { incr i} {
+   expect {
+           -re $prompt {
+                        send "[subst -nocommands [lindex $commands $i]]\r"
+                        sleep 1
+                       }
+           "\[Pp]assword" {
+                        send "$password\r"
+                        exp_continue
+                      }
+           -re .*sudo.* {
+                        send "$password\r"
+                        exp_continue
+                      }
+         }
+}
+expect -re "$prompt" {send "exit\r"}
+send_user "\n"

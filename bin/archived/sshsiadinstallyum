@@ -1,0 +1,40 @@
+#!/usr/bin/expect
+
+set timeout 300
+set timeoutdflt 120
+set send_human {.2 .1 .4 .2 1 } 
+set cmds {cp /etc/yum.repos.d/CentOS-Base.repo .,sh -c 'sed -e "s/mirrorlist/#mirrorlist/g" CentOS-Base.repo | sed -e "s/#baseurl/baseurl/g" | sed -e "s/mirror.centos.org/vault.centos.org/g" >/etc/yum.repos.d/CentOS-Base.repo', yum --disablerepo=epel* --disablerepo=anaconda* --disablerepo=zabbix* --disablerepo=extr* --disablerepo=pg* --disablerepo=mysql* --disablerepo=gf* install net-snmp net-snmp-utils -y,firewall-cmd --zone=public --add-port=161/tcp --permanent,firewall-cmd --zone=public --add-port=161/udp --permanent,firewall-cmd --reload,sh -c 'echo rocommunity comune 10.63.10.129>>/etc/snmp/snmpd.conf', sh -c 'echo rocommunity comune 127.0.0.1 >> /etc/snmp/snmpd.conf',sudo systemctl start snmpd, cp CentOS-Base.repo /etc/yum.repos.d/CentOS-Base.repo}
+set prompt {.*\[siad@.*}
+set sep {,}
+set commands [split $cmds $sep]
+set num_commands [llength $commands]
+spawn ssh siad@$argv
+expect_after eof { exit 0 }
+# This helps cleanup each expect clause.
+## interact with SSH
+expect {
+        -re ".*yes.*" {
+                        send "yes\r"
+                        exp_continue
+                      }
+        "\[Pp]assword:"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+        -re "$prompt"     {send "\r"
+                       sleep 1
+                      }
+}
+for {set i 0} {$i < $num_commands} { incr i} {
+   expect {
+          -re $prompt {
+                send "sudo [subst -nocommands [lindex $commands $i]]\r" 
+                sleep 1
+                  }
+          "\[Pp]assword"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+          }
+}
+expect -re "$prompt" {send "exit\r"}

@@ -1,0 +1,40 @@
+#!/usr/bin/expect
+
+set timeout 300
+set timeoutdflt 120
+set send_human {.2 .1 .4 .2 1 } 
+set cmds {apt-get -o acquire::http::proxy=http://cdmproxy.comune.milano.it:8080 update, sh -c 'apt-get -o acquire::http::proxy=http://cdmproxy.comune.milano.it:8080 install -y snmpd', cp /etc/snmp/snmpd.conf /etc/snmp/snmpd.conf.bck,sh -c 'echo agentAddress udp:161 > /etc/snmp/snmpd.conf',sh -c 'echo rocommunity comune 10.63.10.129>>/etc/snmp/snmpd.conf', sh -c 'echo rocommunity comune 127.0.0.1 >> /etc/snmp/snmpd.conf',systemctl restart snmpd,  ufw allow 161/udp}
+set prompt {.*siad@.*}
+set sep {,}
+set commands [split $cmds $sep]
+set num_commands [llength $commands]
+spawn ssh siad@$argv
+expect_after eof { exit 0 }
+# This helps cleanup each expect clause.
+## interact with SSH
+expect {
+        -re ".*yes.*" {
+                        send "yes\r"
+                        exp_continue
+                      }
+        "\[Pp]assword:"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+        -re "$prompt"     {send "\r"
+                       sleep 1
+                      }
+}
+for {set i 0} {$i < $num_commands} { incr i} {
+   expect {
+          -re $prompt {
+                send "sudo [subst -nocommands [lindex $commands $i]]\r" 
+                sleep 1
+                  }
+          "\[Pp]assword"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+          }
+}
+expect -re "$prompt" {send "exit\r"}

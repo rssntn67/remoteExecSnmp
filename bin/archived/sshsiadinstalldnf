@@ -1,0 +1,40 @@
+#!/usr/bin/expect
+
+set timeout 300
+set timeoutdflt 120
+set send_human {.2 .1 .4 .2 1}
+set cmds {dnf --disablerepo=pgdg* --disablerepo=cassandra install net-snmp net-snmp-utils -y,sh -c 'echo rocommunity comune 10.63.10.129>>/etc/snmp/snmpd.conf', sh -c 'echo rocommunity comune 127.0.0.1 >> /etc/snmp/snmpd.conf',sudo systemctl start snmpd}
+set prompt {.*\[siad@.*}
+set sep {,}
+set commands [split $cmds $sep]
+set num_commands [llength $commands]
+spawn ssh siad@$argv
+expect_after eof { exit 0 }
+# This helps cleanup each expect clause.
+## interact with SSH
+expect {
+        -re ".*yes.*" {
+                        send "yes\r"
+                        exp_continue
+                      }
+        "password:"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+        -re "$prompt"     {send "\r"
+                       sleep 1
+                      }
+}
+for {set i 0} {$i < $num_commands} { incr i} {
+   expect {
+          -re $prompt {
+                send "sudo [subst -nocommands [lindex $commands $i]]\r" 
+                sleep 1
+                  }
+          "password"   { 
+                        send "\$\$Siad.ced%%\r" 
+                        exp_continue
+                      }
+          }
+}
+expect -re "$prompt" {send "exit\r"}
